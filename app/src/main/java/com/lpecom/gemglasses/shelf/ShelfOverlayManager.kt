@@ -45,6 +45,7 @@ import javax.inject.Singleton
 class ShelfOverlayManager @Inject constructor(
     @ApplicationContext private val context: Context,
     private val localFiles: LocalFileIndexer,
+    private val driveClient: GoogleDriveClient,
 ) {
     private val windowManager = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -57,14 +58,21 @@ class ShelfOverlayManager @Inject constructor(
     /**
      * Resolves a requested filename:
      * 1. Matches real local files on device first (Downloads, Documents, Pictures, etc.).
-     * 2. Downloads from [downloadUrl] if supplied.
-     * 3. Falls back to generating a valid sample PDF in cacheDir.
+     * 2. Searches signed-in user's Google Drive when OAuth is connected.
+     * 3. Downloads from [downloadUrl] if supplied.
+     * 4. Falls back to generating a valid sample PDF in cacheDir.
      */
     suspend fun prepareFile(rawName: String, downloadUrl: String?): File = withContext(Dispatchers.IO) {
         val localMatch = localFiles.findBestMatch(rawName)
         if (localMatch != null && localMatch.exists()) {
             Log.d(TAG, "Matched real device file: ${localMatch.absolutePath}")
             return@withContext localMatch
+        }
+
+        val driveMatch = runCatching { driveClient.searchAndDownload(rawName) }.getOrNull()
+        if (driveMatch != null && driveMatch.exists()) {
+            Log.d(TAG, "Fetched real Google Drive file: ${driveMatch.absolutePath}")
+            return@withContext driveMatch
         }
 
         var cleanName = rawName.trim().replace(Regex("[\\r\\n]+"), " ")

@@ -1,6 +1,7 @@
 package com.lpecom.gemglasses.gemini
 
 import com.lpecom.gemglasses.BuildConfig
+import com.lpecom.gemglasses.auth.GoogleAuthManager
 import com.lpecom.gemglasses.settings.SettingsRepository
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -18,25 +19,37 @@ class TokenProvider @Inject constructor(
     private val client: OkHttpClient,
     private val json: Json,
     private val settings: SettingsRepository,
+    private val auth: GoogleAuthManager,
 ) {
     @Serializable
     private data class TokenResponse(val token: String, val expiresAt: String? = null)
 
-    /** Returns a fresh ephemeral token or user API key, or throws on failure. */
+    /**
+     * Resolves authentication credentials in priority order:
+     * 1. Signed-in user's Google OAuth token (`ya29...`).
+     * 2. User-provided Gemini API key in Settings.
+     * 3. Local BuildConfig key (when configured).
+     * 4. Ephemeral token endpoint on backend worker.
+     */
     suspend fun fetchEphemeralToken(): String = withContext(Dispatchers.IO) {
-        // 1. Check if user configured an API key in Settings
+        // 1. Prefer signed-in user's Google OAuth 2.0 access token
+        auth.fetchGeminiAccessToken()?.takeIf { it.isNotBlank() }?.let { oauthToken ->
+            return@withContext oauthToken
+        }
+
+        // 2. Check if user configured an API key in Settings
         val userKey = settings.snapshot().apiKey.trim()
         if (userKey.isNotEmpty()) {
             return@withContext userKey
         }
 
-        // 2. Check BuildConfig secret
+        // 3. Check BuildConfig secret
         val directSecret = BuildConfig.APP_SECRET.trim()
-        if (directSecret.startsWith("AIza") || directSecret.length > 25) {
+        if (directSecret.startsWith("AIza") || directSecret.startsWith("AQ.") || directSecret.length > 25) {
             return@withContext directSecret
         }
 
-        // 3. Fallback: query backend worker if available
+        // 4. Fallback: query backend worker if available
         val request = Request.Builder()
             .url("${BuildConfig.BACKEND_URL.trimEnd('/')}/token")
             .header("X-App-Secret", BuildConfig.APP_SECRET)

@@ -1,10 +1,13 @@
 package com.lpecom.gemglasses.ui
 
 import android.app.Application
+import android.content.Intent
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.lpecom.gemglasses.agent.AgentController
 import com.lpecom.gemglasses.agent.AgentStatus
+import com.lpecom.gemglasses.auth.GoogleAuthManager
+import com.lpecom.gemglasses.auth.GoogleUser
 import com.lpecom.gemglasses.glasses.GlassesDevice
 import com.lpecom.gemglasses.glasses.GlassesManager
 import com.lpecom.gemglasses.glasses.RegistrationState
@@ -36,11 +39,15 @@ class AgentViewModel @Inject constructor(
     private val conversation: ConversationStore,
     private val settings: SettingsRepository,
     private val shelfOverlay: ShelfOverlayManager,
+    private val auth: GoogleAuthManager,
 ) : AndroidViewModel(application) {
 
     val status: StateFlow<AgentStatus> = controller.status
     val speakerOn: StateFlow<Boolean> = controller.speakerOn
     val isScreenSharing: StateFlow<Boolean> = controller.isScreenSharing
+    val googleUser: StateFlow<GoogleUser?> = auth.user
+    val authError: StateFlow<String?> = auth.authError
+    val consentIntent: StateFlow<Intent?> = auth.consentRecoveryIntent
 
     val registration: StateFlow<RegistrationState> =
         glassesManager.registrationState.stateInDefault(RegistrationState.UNKNOWN)
@@ -89,6 +96,11 @@ class AgentViewModel @Inject constructor(
     fun setLanguage(code: String) = viewModelScope.launch { settings.setLanguage(code) }
     fun setVoice(voice: String) = viewModelScope.launch { settings.setVoice(voice) }
     fun setApiKey(key: String) = viewModelScope.launch { settings.setApiKey(key) }
+
+    fun googleSignInIntent(): Intent = auth.signInIntent()
+    fun onGoogleSignInResult(data: Intent?) = auth.handleSignInResult(data)
+    fun signOutGoogle() = auth.signOut()
+    fun clearConsentIntent() = auth.clearConsentIntent()
 
     fun toggleVoiceGender() = viewModelScope.launch {
         val current = settings.snapshot().voiceName

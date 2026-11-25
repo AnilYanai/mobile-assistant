@@ -73,6 +73,7 @@ fun HomeScreen(
     val isScreenSharing by viewModel.isScreenSharing.collectAsStateWithLifecycle()
     val transcript by viewModel.transcript.collectAsStateWithLifecycle()
     val prefs by viewModel.preferences.collectAsStateWithLifecycle()
+    val googleUser by viewModel.googleUser.collectAsStateWithLifecycle()
     val running = status != AgentStatus.IDLE
     val isGirlVoice = prefs.voiceName in setOf("Aoede", "Kore", "Leda", "Zephyr")
 
@@ -97,7 +98,8 @@ fun HomeScreen(
                 fontWeight = FontWeight.Bold,
             )
             Text(
-                text = "Gemini Live Voice + Floating Document Shelf",
+                text = googleUser?.let { "Signed in: ${it.email}" }
+                    ?: "Gemini Live Voice • Floating Document Shelf",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

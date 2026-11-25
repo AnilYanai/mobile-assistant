@@ -58,12 +58,20 @@ class LiveSession(
      * connection; cancelling the collector closes it cleanly.
      */
     fun connect(): Flow<SessionEvent> = callbackFlow {
-        val url = if (ephemeralToken.startsWith("AIza") || ephemeralToken.startsWith("AQ.") || (!ephemeralToken.contains(".") && ephemeralToken.length > 25)) {
-            "${Models.LIVE_WS_HOST}?key=$ephemeralToken"
-        } else {
-            "${Models.LIVE_WS_HOST}?access_token=$ephemeralToken"
+        val request = when {
+            ephemeralToken.startsWith("ya29.") -> {
+                Request.Builder()
+                    .url(Models.LIVE_WS_HOST)
+                    .header("Authorization", "Bearer $ephemeralToken")
+                    .build()
+            }
+            ephemeralToken.startsWith("AIza") || ephemeralToken.startsWith("AQ.") || (!ephemeralToken.contains(".") && ephemeralToken.length > 25) -> {
+                Request.Builder().url("${Models.LIVE_WS_HOST}?key=$ephemeralToken").build()
+            }
+            else -> {
+                Request.Builder().url("${Models.LIVE_WS_HOST}?access_token=$ephemeralToken").build()
+            }
         }
-        val request = Request.Builder().url(url).build()
 
         val listener = object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
