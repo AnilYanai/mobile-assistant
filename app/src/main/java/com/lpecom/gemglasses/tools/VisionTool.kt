@@ -31,8 +31,8 @@ class VisionTool @Inject constructor(
 
     override val declaration = FunctionDeclaration(
         name = name,
-        description = "Ativa a câmera dos óculos para ver o que o usuário está " +
-            "vendo. Use quando a pergunta exigir contexto visual (ex.: 'o que é isso?').",
+        description = "Activates the camera to view what the user is seeing. " +
+            "Use when the question requires visual context (e.g. 'what is this?').",
         parameters = schema(
             """
             { "type": "object", "properties": {} }

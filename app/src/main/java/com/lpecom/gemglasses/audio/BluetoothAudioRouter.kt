@@ -6,16 +6,15 @@ import android.media.AudioManager
 import android.os.Build
 import android.util.Log
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import javax.inject.Inject
 import javax.inject.Singleton
 
 /**
- * Routes microphone capture and speaker playback through the glasses' Bluetooth
- * audio device. The glasses mic requires a communication (SCO / LE Audio)
- * profile, which lowers playback fidelity — acceptable for voice.
- *
- * API 31+ uses [AudioManager.setCommunicationDevice]; older devices fall back
- * to the deprecated SCO path.
+ * Routes microphone capture and speaker playback. Supports toggling between
+ * phone earpiece ("call speaker" mode, default when no Bluetooth headset is
+ * paired) and loudspeaker mode during live sessions.
  */
 @Singleton
 class BluetoothAudioRouter @Inject constructor(
@@ -24,23 +23,54 @@ class BluetoothAudioRouter @Inject constructor(
     private val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
     private var active = false
 
-    /** Points communication audio at the glasses (or best Bluetooth device). */
+    private val _speakerOn = MutableStateFlow(false)
+    val speakerOn: StateFlow<Boolean> = _speakerOn
+
+    /** Points communication audio at loudspeaker, Bluetooth headset, or earpiece. */
     fun routeToGlasses() {
         audioManager.mode = AudioManager.MODE_IN_COMMUNICATION
+        active = true
+        applyRoute(_speakerOn.value)
+    }
+
+    /** Switches between loudspeaker (`true`) and earpiece/headset (`false`). */
+    fun setSpeakerphone(enabled: Boolean) {
+        _speakerOn.value = enabled
+        if (active) applyRoute(enabled)
+    }
+
+    private fun applyRoute(useSpeaker: Boolean) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            val target = audioManager.availableCommunicationDevices.firstOrNull { it.isBluetooth() }
-            if (target != null && audioManager.setCommunicationDevice(target)) {
-                Log.i(TAG, "communication device set to ${target.productName}")
+            if (useSpeaker) {
+                val speaker = audioManager.availableCommunicationDevices
+                    .firstOrNull { it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER }
+                if (speaker != null && audioManager.setCommunicationDevice(speaker)) {
+                    Log.i(TAG, "communication device set to loudspeaker")
+                    return
+                }
             } else {
-                Log.w(TAG, "no Bluetooth communication device found; using default")
+                val bt = audioManager.availableCommunicationDevices.firstOrNull { it.isBluetooth() }
+                if (bt != null && audioManager.setCommunicationDevice(bt)) {
+                    Log.i(TAG, "communication device set to ${bt.productName}")
+                    return
+                }
+                val earpiece = audioManager.availableCommunicationDevices
+                    .firstOrNull { it.type == AudioDeviceInfo.TYPE_BUILTIN_EARPIECE }
+                if (earpiece != null && audioManager.setCommunicationDevice(earpiece)) {
+                    Log.i(TAG, "communication device set to earpiece")
+                    return
+                }
+                audioManager.clearCommunicationDevice()
             }
-        } else {
+        }
+        @Suppress("DEPRECATION")
+        audioManager.isSpeakerphoneOn = useSpeaker
+        if (!useSpeaker && Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
             @Suppress("DEPRECATION")
             audioManager.startBluetoothSco()
             @Suppress("DEPRECATION")
             audioManager.isBluetoothScoOn = true
         }
-        active = true
     }
 
     /** Restores normal audio routing. */
@@ -54,6 +84,8 @@ class BluetoothAudioRouter @Inject constructor(
             @Suppress("DEPRECATION")
             audioManager.stopBluetoothSco()
         }
+        @Suppress("DEPRECATION")
+        audioManager.isSpeakerphoneOn = false
         audioManager.mode = AudioManager.MODE_NORMAL
         active = false
     }

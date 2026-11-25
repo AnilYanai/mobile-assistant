@@ -23,8 +23,8 @@ class MessageTool @Inject constructor(
 
     override val declaration = FunctionDeclaration(
         name = name,
-        description = "Prepara uma mensagem de texto para um contato e abre o app " +
-            "de mensagens para o usuário confirmar o envio. Não envia sozinho.",
+        description = "Drafts a text message to a contact and opens the messaging app " +
+            "for the user to confirm sending. Does not send automatically.",
         parameters = schema(
             """
             {
@@ -32,11 +32,11 @@ class MessageTool @Inject constructor(
               "properties": {
                 "contato": {
                   "type": "string",
-                  "description": "Nome ou número do destinatário."
+                  "description": "Name or phone number of the recipient."
                 },
                 "texto": {
                   "type": "string",
-                  "description": "Conteúdo da mensagem."
+                  "description": "Text content of the message."
                 }
               },
               "required": ["contato", "texto"]

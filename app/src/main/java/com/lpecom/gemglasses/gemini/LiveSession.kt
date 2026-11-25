@@ -22,6 +22,8 @@ import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
@@ -49,49 +51,63 @@ class LiveSession(
     private val resumeHandle: String?,
 ) {
     @Volatile private var socket: WebSocket? = null
+    @Volatile private var ready: Boolean = false
 
     /**
      * Opens the socket and emits events until it closes. Collecting starts the
      * connection; cancelling the collector closes it cleanly.
      */
     fun connect(): Flow<SessionEvent> = callbackFlow {
-        val url = "${Models.LIVE_WS_HOST}?access_token=$ephemeralToken"
+        val url = if (ephemeralToken.startsWith("AIza") || ephemeralToken.startsWith("AQ.") || (!ephemeralToken.contains(".") && ephemeralToken.length > 25)) {
+            "${Models.LIVE_WS_HOST}?key=$ephemeralToken"
+        } else {
+            "${Models.LIVE_WS_HOST}?access_token=$ephemeralToken"
+        }
         val request = Request.Builder().url(url).build()
 
         val listener = object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
+                Log.i(TAG, "socket open, sending setup")
                 socket = webSocket
                 webSocket.send(json.encodeToString(ClientMessage.serializer(), buildSetup()))
             }
 
             override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
-                handleFrame(bytes.utf8())?.let { trySend(it) }
+                handleFrames(bytes.utf8()).forEach { trySend(it) }
             }
 
             override fun onMessage(webSocket: WebSocket, text: String) {
-                handleFrame(text)?.let { trySend(it) }
+                handleFrames(text).forEach { trySend(it) }
             }
 
             override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+                Log.w(TAG, "socket closing ($code): $reason")
+                ready = false
                 webSocket.close(NORMAL_CLOSURE, null)
             }
 
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
-                trySend(SessionEvent.Closed(null))
+                Log.i(TAG, "socket closed ($code): $reason")
+                ready = false
+                val err = if (code != NORMAL_CLOSURE) {
+                    IllegalStateException("WebSocket closed ($code): $reason")
+                } else null
+                trySend(SessionEvent.Closed(err))
                 close()
             }
 
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-                Log.w(TAG, "socket failure: ${t.message}")
+                Log.w(TAG, "socket failure (${response?.code}): ${t.message}")
+                ready = false
                 trySend(SessionEvent.Closed(t))
                 close()
             }
         }
 
         val ws = client.newWebSocket(request, listener)
-        socket = ws
 
         awaitClose {
+            ready = false
             ws.close(NORMAL_CLOSURE, "client closing")
             socket = null
         }
@@ -99,6 +115,7 @@ class LiveSession(
 
     /** Streams a mic chunk (PCM 16-bit, 16 kHz, mono) to the model. */
     fun sendAudio(pcm: ByteArray) {
+        if (!ready) return
         val msg = ClientMessage(
             realtimeInput = RealtimeInput(
                 audio = Blob(mimeType = "audio/pcm;rate=16000", data = pcm.b64()),
@@ -109,6 +126,7 @@ class LiveSession(
 
     /** Streams a single JPEG frame as realtime video input. */
     fun sendFrame(jpeg: ByteArray) {
+        if (!ready) return
         val msg = ClientMessage(
             realtimeInput = RealtimeInput(
                 video = Blob(mimeType = "image/jpeg", data = jpeg.b64()),
@@ -158,7 +176,16 @@ class LiveSession(
             ),
             systemInstruction = Content(parts = listOf(Part(text = systemInstruction))),
             tools = liveTools,
-            realtimeInputConfig = RealtimeInputConfig(activityHandling = "START_OF_ACTIVITY_INTERRUPTS"),
+            realtimeInputConfig = RealtimeInputConfig(
+                activityHandling = "START_OF_ACTIVITY_INTERRUPTS",
+                automaticActivityDetection = buildJsonObject {
+                    put("disabled", false)
+                    put("startOfSpeechSensitivity", "START_SENSITIVITY_LOW")
+                    put("endOfSpeechSensitivity", "END_SENSITIVITY_HIGH")
+                    put("prefixPaddingMs", 120)
+                    put("silenceDurationMs", 400)
+                },
+            ),
             // Empty JSON objects => enable transcription of both directions.
             inputAudioTranscription = EMPTY_OBJECT,
             outputAudioTranscription = EMPTY_OBJECT,
@@ -167,38 +194,51 @@ class LiveSession(
         ),
     )
 
-    private fun handleFrame(raw: String): SessionEvent? {
+    private fun handleFrames(raw: String): List<SessionEvent> {
         val msg = runCatching { json.decodeFromString(ServerMessage.serializer(), raw) }
             .getOrElse {
                 Log.w(TAG, "unparsed frame: ${raw.take(120)}")
-                return null
+                return emptyList()
             }
 
-        msg.setupComplete?.let { return SessionEvent.Ready }
-        msg.goAway?.let { return SessionEvent.GoingAway(it.timeLeft) }
-        msg.toolCallCancellation?.let { return SessionEvent.ToolCancelled(it.ids) }
+        val events = mutableListOf<SessionEvent>()
+
+        msg.setupComplete?.let {
+            ready = true
+            Log.i(TAG, "setupComplete received")
+            events += SessionEvent.Ready
+        }
+        msg.goAway?.let { events += SessionEvent.GoingAway(it.timeLeft) }
+        msg.toolCallCancellation?.let { events += SessionEvent.ToolCancelled(it.ids) }
         msg.toolCall?.let {
-            if (it.functionCalls.isNotEmpty()) return SessionEvent.ToolInvocation(it.functionCalls)
+            if (it.functionCalls.isNotEmpty()) events += SessionEvent.ToolInvocation(it.functionCalls)
         }
         msg.sessionResumptionUpdate?.let { update ->
             if (update.resumable && update.newHandle != null) {
-                // Surface via a synthetic event? Handle stored by SessionKeeper
-                // which observes the raw stream. Kept out of the sealed set to
-                // avoid leaking protocol detail; SessionKeeper hooks resume().
                 resumeCallback?.invoke(update.newHandle)
             }
         }
 
         msg.serverContent?.let { sc ->
-            sc.interrupted?.takeIf { it }?.let { return SessionEvent.Interrupted }
-            sc.inputTranscription?.text?.let { return SessionEvent.Transcript(it, fromUser = true) }
-            sc.outputTranscription?.text?.let { return SessionEvent.Transcript(it, fromUser = false) }
-            sc.modelTurn?.parts?.firstNotNullOfOrNull { it.inlineData }?.let { blob ->
-                return SessionEvent.AudioChunk(Base64.decode(blob.data, Base64.NO_WRAP))
+            if (sc.interrupted == true) {
+                events += SessionEvent.Interrupted
             }
-            sc.turnComplete?.takeIf { it }?.let { return SessionEvent.TurnComplete }
+            sc.inputTranscription?.text?.let {
+                events += SessionEvent.Transcript(it, fromUser = true)
+            }
+            sc.outputTranscription?.text?.let {
+                events += SessionEvent.Transcript(it, fromUser = false)
+            }
+            sc.modelTurn?.parts?.forEach { part ->
+                part.inlineData?.let { blob ->
+                    events += SessionEvent.AudioChunk(Base64.decode(blob.data, Base64.NO_WRAP))
+                }
+            }
+            if (sc.turnComplete == true) {
+                events += SessionEvent.TurnComplete
+            }
         }
-        return null
+        return events
     }
 
     /** SessionKeeper registers here to capture resumption handles. */

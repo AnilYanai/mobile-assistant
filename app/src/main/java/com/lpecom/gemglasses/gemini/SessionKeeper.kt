@@ -104,7 +104,7 @@ class SessionKeeper @Inject constructor(
                 }
                 // Never forward the raw Closed of a resumable reconnect as a
                 // hard close to the UI; only surface Closed when we truly stop.
-                if (event !is SessionEvent.Closed) _events.emit(event)
+                if (event !is SessionEvent.Closed || event.error != null) _events.emit(event)
             }
 
             current = null

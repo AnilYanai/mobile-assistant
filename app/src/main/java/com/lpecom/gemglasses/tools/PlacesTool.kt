@@ -38,9 +38,8 @@ class PlacesTool @Inject constructor(
 
     override val declaration = FunctionDeclaration(
         name = name,
-        description = "Busca lugares reais próximos (restaurantes, farmácias, etc.) " +
-            "usando dados do Google Maps. Sempre use esta ferramenta em vez de " +
-            "inventar nomes de estabelecimentos.",
+        description = "Searches for real nearby places (restaurants, cafes, shops) " +
+            "using Google Maps data. Always use this tool rather than guessing places.",
         parameters = schema(
             """
             {
@@ -48,7 +47,7 @@ class PlacesTool @Inject constructor(
               "properties": {
                 "consulta": {
                   "type": "string",
-                  "description": "O que procurar, ex.: 'café aberto agora', 'farmácia mais próxima'."
+                  "description": "What to search for, e.g. 'cafe open now', 'nearest pharmacy'."
                 }
               },
               "required": ["consulta"]

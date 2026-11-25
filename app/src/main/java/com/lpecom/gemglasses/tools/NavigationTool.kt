@@ -22,8 +22,8 @@ class NavigationTool @Inject constructor(
 
     override val declaration = FunctionDeclaration(
         name = name,
-        description = "Inicia navegação por GPS até um destino no Google Maps. " +
-            "Use quando o usuário pedir para ir a algum lugar.",
+        description = "Starts GPS turn-by-turn navigation to a destination in Google Maps. " +
+            "Use when the user asks to navigate or travel somewhere.",
         parameters = schema(
             """
             {
@@ -31,12 +31,12 @@ class NavigationTool @Inject constructor(
               "properties": {
                 "destino": {
                   "type": "string",
-                  "description": "Endereço ou nome do lugar de destino."
+                  "description": "Address or name of the destination place."
                 },
                 "modo": {
                   "type": "string",
                   "enum": ["driving", "walking", "transit"],
-                  "description": "Modo de transporte. Padrão: driving."
+                  "description": "Transportation mode: driving, walking, or transit. Default: driving."
                 }
               },
               "required": ["destino"]

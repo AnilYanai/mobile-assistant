@@ -5,6 +5,8 @@ import android.annotation.SuppressLint
 import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaRecorder
+import android.media.audiofx.AcousticEchoCanceler
+import android.media.audiofx.NoiseSuppressor
 import android.util.Log
 import androidx.annotation.RequiresPermission
 import kotlinx.coroutines.Dispatchers
@@ -47,6 +49,13 @@ class MicStreamer @Inject constructor() {
         )
         check(record.state == AudioRecord.STATE_INITIALIZED) { "AudioRecord init failed" }
 
+        val aec = if (AcousticEchoCanceler.isAvailable()) {
+            AcousticEchoCanceler.create(record.audioSessionId)?.apply { enabled = true }
+        } else null
+        val ns = if (NoiseSuppressor.isAvailable()) {
+            NoiseSuppressor.create(record.audioSessionId)?.apply { enabled = true }
+        } else null
+
         val running = AtomicBoolean(true)
         record.startRecording()
 
@@ -63,6 +72,7 @@ class MicStreamer @Inject constructor() {
         awaitClose {
             running.set(false)
             worker.join(500)
+            runCatching { aec?.release(); ns?.release() }
             runCatching { record.stop() }
             record.release()
             Log.i(TAG, "mic stream stopped")

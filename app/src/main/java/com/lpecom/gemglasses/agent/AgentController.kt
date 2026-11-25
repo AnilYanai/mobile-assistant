@@ -2,6 +2,7 @@ package com.lpecom.gemglasses.agent
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.content.Context
 import android.util.Log
 import androidx.annotation.RequiresPermission
 import com.lpecom.gemglasses.audio.BluetoothAudioRouter
@@ -13,11 +14,16 @@ import com.lpecom.gemglasses.gemini.SessionKeeper
 import com.lpecom.gemglasses.gemini.ToolRegistry
 import com.lpecom.gemglasses.glasses.GlassesCameraSource
 import com.lpecom.gemglasses.glasses.GlassesManager
+import com.lpecom.gemglasses.service.AgentForegroundService
 import com.lpecom.gemglasses.settings.SettingsRepository
+import com.lpecom.gemglasses.shelf.AssistantOverlayManager
+import com.lpecom.gemglasses.shelf.ScreenCaptureService
+import com.lpecom.gemglasses.shelf.ScreenSharePermissionActivity
 import com.lpecom.gemglasses.state.ConversationStore
 import com.lpecom.gemglasses.state.TranscriptEntry
 import com.lpecom.gemglasses.tools.VisionBridge
 import com.lpecom.gemglasses.tools.VisionController
+import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
@@ -41,6 +47,7 @@ enum class AgentStatus { IDLE, CONNECTING, LISTENING, RECONNECTING, ERROR }
  */
 @Singleton
 class AgentController @Inject constructor(
+    @ApplicationContext private val context: Context,
     private val sessionKeeper: SessionKeeper,
     private val toolRegistry: ToolRegistry,
     private val micStreamer: MicStreamer,
@@ -51,6 +58,7 @@ class AgentController @Inject constructor(
     private val conversation: ConversationStore,
     private val settings: SettingsRepository,
     private val visionBridge: VisionBridge,
+    private val assistantOverlay: AssistantOverlayManager,
 ) : VisionController {
 
     private val scope = CoroutineScope(SupervisorJob())
@@ -60,18 +68,52 @@ class AgentController @Inject constructor(
     private val _status = MutableStateFlow(AgentStatus.IDLE)
     val status: StateFlow<AgentStatus> = _status
 
+    val speakerOn: StateFlow<Boolean> = router.speakerOn
+    val isScreenSharing: StateFlow<Boolean> = ScreenCaptureService.isSharing
+
     val running: Boolean get() = eventJob?.isActive == true
+
+    init {
+        assistantOverlay.onStopClick = { stop() }
+        assistantOverlay.onToggleSpeaker = { toggleSpeaker() }
+        assistantOverlay.onToggleScreenShare = { toggleScreenShare() }
+    }
+
+    fun toggleSpeaker() {
+        router.setSpeakerphone(!router.speakerOn.value)
+        syncOverlayControls()
+    }
+
+    fun toggleScreenShare() {
+        if (ScreenCaptureService.isSharing.value) {
+            ScreenCaptureService.stop(context)
+        } else {
+            ScreenSharePermissionActivity.launch(context)
+        }
+    }
+
+    private fun syncOverlayControls() {
+        assistantOverlay.setControlStates(
+            speakerOn = router.speakerOn.value,
+            screenSharing = ScreenCaptureService.isSharing.value,
+        )
+    }
 
     @RequiresPermission(Manifest.permission.RECORD_AUDIO)
     fun start() {
         if (running) return
         _status.value = AgentStatus.CONNECTING
+        assistantOverlay.show("Connecting…", "Opening Gemini Live voice channel")
+        syncOverlayControls()
         visionBridge.delegate = this
         router.routeToGlasses()
         speaker.open()
 
         eventJob = scope.launch { collectEvents() }
         micJob = scope.launch { pumpMic() }
+        scope.launch {
+            ScreenCaptureService.isSharing.collect { syncOverlayControls() }
+        }
 
         scope.launch {
             val prefs = settings.snapshot()
@@ -87,6 +129,9 @@ class AgentController @Inject constructor(
     }
 
     fun stop() {
+        if (ScreenCaptureService.isSharing.value) {
+            ScreenCaptureService.stop(context)
+        }
         sessionKeeper.stop()
         scope.coroutineContext.cancelChildren()
         eventJob = null
@@ -94,6 +139,8 @@ class AgentController @Inject constructor(
         speaker.close()
         router.restore()
         visionBridge.delegate = null
+        assistantOverlay.hide()
+        AgentForegroundService.stop(context)
         _status.value = AgentStatus.IDLE
     }
 
@@ -101,31 +148,45 @@ class AgentController @Inject constructor(
     override fun startVisionBurst(durationMs: Long) {
         scope.launch {
             if (!glassesManager.ensureCameraPermission()) {
-                conversation.note("Permissão de câmera negada.")
+                conversation.note("Camera permission denied.")
                 return@launch
             }
-            conversation.note("👁️ Visão ativada")
+            conversation.note("👁️ Vision active")
             cameraSource.runBurst(durationMs) { jpeg -> sessionKeeper.sendFrame(jpeg) }
-            conversation.note("Visão desativada")
+            conversation.note("Vision paused")
         }
     }
 
     private suspend fun collectEvents() {
         sessionKeeper.events.collect { event ->
             when (event) {
-                is SessionEvent.Ready -> _status.value = AgentStatus.LISTENING
+                is SessionEvent.Ready -> {
+                    _status.value = AgentStatus.LISTENING
+                    assistantOverlay.update("Listening", "Ask anything or say \"Fetch my PDF\"")
+                }
                 is SessionEvent.AudioChunk -> speaker.write(event.pcm)
                 is SessionEvent.Interrupted -> speaker.flush()
-                is SessionEvent.Transcript -> conversation.appendTranscript(
-                    event.text,
-                    if (event.fromUser) TranscriptEntry.Speaker.USER else TranscriptEntry.Speaker.ASSISTANT,
-                )
+                is SessionEvent.Transcript -> {
+                    conversation.appendTranscript(
+                        event.text,
+                        if (event.fromUser) TranscriptEntry.Speaker.USER else TranscriptEntry.Speaker.ASSISTANT,
+                    )
+                    val fullTurnText = conversation.entries.value.lastOrNull()?.text ?: event.text
+                    assistantOverlay.update(
+                        if (event.fromUser) "You" else "Gemini",
+                        fullTurnText,
+                    )
+                }
                 is SessionEvent.ToolInvocation -> dispatchTools(event)
                 is SessionEvent.ToolCancelled -> Log.i(TAG, "tool calls cancelled: ${event.ids}")
-                is SessionEvent.GoingAway -> _status.value = AgentStatus.RECONNECTING
+                is SessionEvent.GoingAway -> {
+                    _status.value = AgentStatus.RECONNECTING
+                    assistantOverlay.update("Reconnecting…", "Refreshing session")
+                }
                 is SessionEvent.TurnComplete -> Unit
                 is SessionEvent.Closed -> if (event.error != null) {
                     _status.value = AgentStatus.RECONNECTING
+                    assistantOverlay.update("Reconnecting…", event.error.message ?: "Network interrupted")
                 }
             }
         }

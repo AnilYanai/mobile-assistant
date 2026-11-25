@@ -11,6 +11,8 @@ import com.lpecom.gemglasses.glasses.RegistrationState
 import com.lpecom.gemglasses.service.AgentForegroundService
 import com.lpecom.gemglasses.settings.AgentPreferences
 import com.lpecom.gemglasses.settings.SettingsRepository
+import com.lpecom.gemglasses.shelf.ShelfOverlayManager
+import com.lpecom.gemglasses.state.ChatThread
 import com.lpecom.gemglasses.state.CitedPlace
 import com.lpecom.gemglasses.state.ConversationStore
 import com.lpecom.gemglasses.state.TranscriptEntry
@@ -33,9 +35,12 @@ class AgentViewModel @Inject constructor(
     private val glassesManager: GlassesManager,
     private val conversation: ConversationStore,
     private val settings: SettingsRepository,
+    private val shelfOverlay: ShelfOverlayManager,
 ) : AndroidViewModel(application) {
 
     val status: StateFlow<AgentStatus> = controller.status
+    val speakerOn: StateFlow<Boolean> = controller.speakerOn
+    val isScreenSharing: StateFlow<Boolean> = controller.isScreenSharing
 
     val registration: StateFlow<RegistrationState> =
         glassesManager.registrationState.stateInDefault(RegistrationState.UNKNOWN)
@@ -46,6 +51,12 @@ class AgentViewModel @Inject constructor(
     val transcript: StateFlow<List<TranscriptEntry>> =
         conversation.entries.stateInDefault(emptyList())
 
+    val threads: StateFlow<List<ChatThread>> =
+        conversation.threads.stateInDefault(emptyList())
+
+    val activeThreadId: StateFlow<String> =
+        conversation.activeThreadId.stateInDefault("")
+
     val places: StateFlow<List<CitedPlace>> =
         conversation.places.stateInDefault(emptyList())
 
@@ -55,10 +66,15 @@ class AgentViewModel @Inject constructor(
     /** Starts the assistant. Caller must have RECORD_AUDIO granted. */
     fun startSession() {
         val app = getApplication<Application>()
-        conversation.clear()
+        conversation.prepareForSession()
         AgentForegroundService.start(app)
         controller.start()
     }
+
+    fun startNewChat() = conversation.startNewThread()
+    fun selectChat(id: String) = conversation.selectThread(id)
+    fun deleteChat(id: String) = conversation.deleteThread(id)
+    fun deleteAllChats() = conversation.deleteAllThreads()
 
     fun stopSession() {
         controller.stop()
@@ -67,8 +83,26 @@ class AgentViewModel @Inject constructor(
 
     fun registerGlasses() = glassesManager.startRegistration()
 
+    fun toggleSpeaker() = controller.toggleSpeaker()
+    fun toggleScreenShare() = controller.toggleScreenShare()
+
     fun setLanguage(code: String) = viewModelScope.launch { settings.setLanguage(code) }
     fun setVoice(voice: String) = viewModelScope.launch { settings.setVoice(voice) }
+    fun setApiKey(key: String) = viewModelScope.launch { settings.setApiKey(key) }
+
+    fun toggleVoiceGender() = viewModelScope.launch {
+        val current = settings.snapshot().voiceName
+        val isGirl = current in setOf("Aoede", "Kore", "Leda", "Zephyr")
+        settings.setVoice(if (isGirl) "Puck" else "Aoede")
+    }
+
+    fun testShelf() {
+        viewModelScope.launch {
+            val f1 = shelfOverlay.prepareFile("Quarterly_Tax_Report.pdf", null)
+            val f2 = shelfOverlay.prepareFile("Resume_Sample.pdf", null)
+            shelfOverlay.showFiles(listOf(f1, f2), append = false)
+        }
+    }
 
     private fun <T> kotlinx.coroutines.flow.Flow<T>.stateInDefault(initial: T): StateFlow<T> =
         stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), initial)

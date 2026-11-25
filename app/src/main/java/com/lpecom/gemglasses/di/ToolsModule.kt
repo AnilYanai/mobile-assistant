@@ -34,4 +34,12 @@ abstract class ToolsModule {
     @Binds
     @IntoSet
     abstract fun messageTool(tool: MessageTool): AgentTool
+
+    @Binds
+    @IntoSet
+    abstract fun shelfDriveTool(tool: com.lpecom.gemglasses.tools.ShelfDriveTool): AgentTool
+
+    @Binds
+    @IntoSet
+    abstract fun localFilesTool(tool: com.lpecom.gemglasses.tools.LocalFilesTool): AgentTool
 }

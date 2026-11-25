@@ -15,23 +15,36 @@ import javax.inject.Singleton
 data class AgentPreferences(
     val languageCode: String,
     val voiceName: String,
+    val apiKey: String,
 ) {
     /** Built here so the persona text stays in one place. */
     val systemInstruction: String
-        get() = DEFAULT_SYSTEM_INSTRUCTION
+        get() {
+            val langName = when (languageCode) {
+                "pt-BR" -> "Portuguese (pt-BR)"
+                "es-ES" -> "Spanish (es-ES)"
+                else -> "English (en-US)"
+            }
+            return "Always respond in $langName.\n$DEFAULT_SYSTEM_INSTRUCTION"
+        }
 
     companion object {
-        val DEFAULT = AgentPreferences(languageCode = "pt-BR", voiceName = "Puck")
+        val DEFAULT = AgentPreferences(
+            languageCode = "en-US",
+            voiceName = "Aoede",
+            apiKey = "",
+        )
 
         val DEFAULT_SYSTEM_INSTRUCTION = """
-            Você é um assistente pessoal de voz que fala pelos óculos do usuário.
-            Você conversa — então responda curto e natural, em 1 a 3 frases.
-            Fale em português do Brasil, a menos que peçam outra língua.
-            Use as ferramentas quando fizer sentido: para ver o que o usuário
-            está olhando use capturar_visao; para achar lugares reais use
-            buscar_lugares (nunca invente nomes de estabelecimentos); para navegar
-            use iniciar_navegacao; para mandar mensagem use enviar_mensagem.
-            Se não tiver certeza, pergunte de forma breve.
+            You are a concise voice assistant with tools.
+            STRICT RULE: Keep every spoken answer under 12 words (1 short sentence). Never ramble, repeat, or add filler like "Feel free to ask anything else."
+            When screen sharing is active, you receive periodic phone screenshots—read what is on screen accurately.
+            Tools:
+            - To search the phone's local storage (documents, PDFs, images, screenshots), call list_local_files.
+            - To fetch one or multiple files onto the floating shelf, call shelf_fetch_document (using file_name or file_names array) and say only "Mounted [file(s)]."
+            - To find places, call buscar_lugares.
+            - To navigate, call iniciar_navegacao.
+            - To send a message, call enviar_mensagem.
         """.trimIndent()
     }
 }
@@ -44,11 +57,13 @@ class SettingsRepository @Inject constructor(
 ) {
     private val langKey = stringPreferencesKey("language_code")
     private val voiceKey = stringPreferencesKey("voice_name")
+    private val apiKeyKey = stringPreferencesKey("gemini_api_key")
 
     val preferences: Flow<AgentPreferences> = context.dataStore.data.map { prefs ->
         AgentPreferences(
             languageCode = prefs[langKey] ?: AgentPreferences.DEFAULT.languageCode,
             voiceName = prefs[voiceKey] ?: AgentPreferences.DEFAULT.voiceName,
+            apiKey = prefs[apiKeyKey] ?: AgentPreferences.DEFAULT.apiKey,
         )
     }
 
@@ -60,5 +75,9 @@ class SettingsRepository @Inject constructor(
 
     suspend fun setVoice(voice: String) {
         context.dataStore.edit { it[voiceKey] = voice }
+    }
+
+    suspend fun setApiKey(apiKey: String) {
+        context.dataStore.edit { it[apiKeyKey] = apiKey }
     }
 }
