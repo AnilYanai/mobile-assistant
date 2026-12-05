@@ -10,16 +10,19 @@ import com.k2fsa.sherpa.onnx.OfflineModelConfig
 import com.k2fsa.sherpa.onnx.OfflineRecognizer
 import com.k2fsa.sherpa.onnx.OfflineRecognizerConfig
 import com.k2fsa.sherpa.onnx.OfflineWhisperModelConfig
+import com.k2fsa.sherpa.onnx.SileroVadModelConfig
+import com.k2fsa.sherpa.onnx.Vad
+import com.k2fsa.sherpa.onnx.VadModelConfig
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import kotlin.math.sqrt
 
 /**
- * Silent, 100% offline, hands-free speech-to-text using raw [AudioRecord] + energy VAD +
- * on-device `sherpa-onnx` Whisper (`tiny.en` INT8 in `assets/whisper/`).
+ * Silent, 100% offline, hands-free speech-to-text using:
+ * raw [AudioRecord] (`VOICE_RECOGNITION`) -> Silero neural VAD (`silero_vad.onnx`) ->
+ * on-device `sherpa-onnx` Whisper `base.en` INT8 (`assets/whisper/`).
  *
  * Unlike Android's `SpeechRecognizer`, this never plays system start/stop beeps and never
  * hits Google network services.
@@ -28,6 +31,7 @@ class OfflineWhisperStt(
     private val context: Context,
 ) {
     private var recognizer: OfflineRecognizer? = null
+    private var vad: Vad? = null
     private var audioRecord: AudioRecord? = null
     private var loopJob: Job? = null
 
@@ -35,22 +39,39 @@ class OfflineWhisperStt(
     @Volatile private var paused = false
 
     fun init() {
-        if (recognizer != null) return
-        val whisperConfig = OfflineWhisperModelConfig(
-            encoder = "whisper/tiny.en-encoder.int8.onnx",
-            decoder = "whisper/tiny.en-decoder.int8.onnx",
-            language = "en",
-            task = "transcribe",
-        )
-        val modelConfig = OfflineModelConfig(
-            whisper = whisperConfig,
-            tokens = "whisper/tiny.en-tokens.txt",
-            numThreads = 4,
-            modelType = "whisper",
-        )
-        val config = OfflineRecognizerConfig(modelConfig = modelConfig)
-        recognizer = OfflineRecognizer(context.assets, config)
-        Log.i(TAG, "Offline Whisper tiny.en initialized")
+        if (vad == null) {
+            val sileroConfig = SileroVadModelConfig(
+                model = "whisper/silero_vad.onnx",
+                threshold = 0.50f,
+                minSilenceDuration = 0.55f,
+                minSpeechDuration = 0.25f,
+                windowSize = WINDOW_SIZE,
+                maxSpeechDuration = 12.0f,
+            )
+            val vadConfig = VadModelConfig(
+                sileroVadModelConfig = sileroConfig,
+                sampleRate = SAMPLE_RATE,
+                numThreads = 1,
+            )
+            vad = Vad(context.assets, vadConfig)
+        }
+        if (recognizer == null) {
+            val whisperConfig = OfflineWhisperModelConfig(
+                encoder = "whisper/base.en-encoder.int8.onnx",
+                decoder = "whisper/base.en-decoder.int8.onnx",
+                language = "en",
+                task = "transcribe",
+            )
+            val modelConfig = OfflineModelConfig(
+                whisper = whisperConfig,
+                tokens = "whisper/base.en-tokens.txt",
+                numThreads = 4,
+                modelType = "whisper",
+            )
+            val config = OfflineRecognizerConfig(modelConfig = modelConfig)
+            recognizer = OfflineRecognizer(context.assets, config)
+        }
+        Log.i(TAG, "Silero VAD + Whisper base.en INT8 initialized")
     }
 
     @SuppressLint("MissingPermission")
@@ -65,17 +86,18 @@ class OfflineWhisperStt(
             try {
                 init()
             } catch (e: Exception) {
-                Log.e(TAG, "Whisper init failed", e)
+                Log.e(TAG, "Whisper/VAD init failed", e)
                 running = false
                 onError("Offline Whisper init failed: ${e.message ?: "unknown"}")
                 return@launch
             }
 
+            val vadEngine = vad ?: return@launch
             val minBuf = AudioRecord.getMinBufferSize(
                 SAMPLE_RATE,
                 AudioFormat.CHANNEL_IN_MONO,
                 AudioFormat.ENCODING_PCM_16BIT,
-            ).coerceAtLeast(FRAME_SAMPLES * 8)
+            ).coerceAtLeast(WINDOW_SIZE * 8)
 
             val record = createAudioRecord(minBuf)
             if (record == null) {
@@ -85,91 +107,36 @@ class OfflineWhisperStt(
             }
             audioRecord = record
             record.startRecording()
-            Log.i(TAG, "Silent AudioRecord + Whisper VAD started")
+            Log.i(TAG, "Silent AudioRecord + Silero VAD started")
 
-            val pcmFrame = ShortArray(FRAME_SAMPLES)
-            val preRoll = ArrayDeque<FloatArray>(PRE_ROLL_FRAMES)
-            val speechSamples = ArrayList<Float>(SAMPLE_RATE * 4)
-
-            var inSpeech = false
-            var loudFrames = 0
-            var silentFrames = 0
-            var noiseFloor = 0.002f
-            var frameCount = 0
-
+            val pcmFrame = ShortArray(WINDOW_SIZE)
             try {
                 while (isActive && running) {
-                    val read = record.read(pcmFrame, 0, FRAME_SAMPLES)
+                    val read = record.read(pcmFrame, 0, WINDOW_SIZE)
                     if (read <= 0) continue
 
                     if (paused) {
-                        inSpeech = false
-                        loudFrames = 0
-                        silentFrames = 0
-                        speechSamples.clear()
-                        preRoll.clear()
+                        vadEngine.clear()
                         continue
                     }
 
                     val floatFrame = FloatArray(read)
-                    var sumSq = 0.0
                     for (i in 0 until read) {
-                        val s = pcmFrame[i] / 32768.0f
-                        floatFrame[i] = s
-                        sumSq += s * s
+                        floatFrame[i] = pcmFrame[i] / 32768.0f
                     }
-                    val rms = sqrt(sumSq / read).toFloat()
-                    frameCount++
-                    if (frameCount % 150 == 0) {
-                        Log.d(TAG, "Mic alive: rms=$rms floor=$noiseFloor inSpeech=$inSpeech")
-                    }
+                    vadEngine.acceptWaveform(floatFrame)
 
-                    val threshold = (noiseFloor * 2.6f).coerceIn(MIN_RMS_THRESHOLD, MAX_RMS_THRESHOLD)
+                    while (!vadEngine.empty() && !paused && running) {
+                        val segment = vadEngine.front()
+                        vadEngine.pop()
+                        val samples = segment.samples
+                        if (samples.size < MIN_UTTERANCE_SAMPLES) continue
 
-                    if (!inSpeech) {
-                        noiseFloor = noiseFloor * 0.96f + rms * 0.04f
-                        if (preRoll.size >= PRE_ROLL_FRAMES) preRoll.removeFirst()
-                        preRoll.addLast(floatFrame)
-
-                        if (rms >= threshold) {
-                            loudFrames++
-                            if (loudFrames >= TRIGGER_FRAMES) {
-                                inSpeech = true
-                                silentFrames = 0
-                                speechSamples.clear()
-                                preRoll.forEach { frame -> for (v in frame) speechSamples.add(v) }
-                                preRoll.clear()
-                                Log.i(TAG, "Speech started (rms=$rms, thresh=$threshold)")
-                            }
-                        } else {
-                            loudFrames = 0
-                        }
-                    } else {
-                        for (v in floatFrame) speechSamples.add(v)
-                        if (rms < threshold * 0.85f) {
-                            silentFrames++
-                        } else {
-                            silentFrames = 0
-                        }
-
-                        val tooLong = speechSamples.size >= MAX_UTTERANCE_SAMPLES
-                        val endBySilence = silentFrames >= SILENCE_END_FRAMES
-                        if (endBySilence || tooLong) {
-                            inSpeech = false
-                            loudFrames = 0
-                            silentFrames = 0
-                            if (speechSamples.size >= MIN_UTTERANCE_SAMPLES) {
-                                val audio = speechSamples.toFloatArray()
-                                speechSamples.clear()
-                                Log.i(TAG, "Decoding ${audio.size / 16000f}s of speech…")
-                                val text = decode(audio)
-                                Log.i(TAG, "Whisper decoded: '$text'")
-                                if (text.isNotEmpty()) {
-                                    onTranscript(text)
-                                }
-                            } else {
-                                speechSamples.clear()
-                            }
+                        Log.i(TAG, "Silero VAD segment: ${samples.size / 16000f}s -> decoding…")
+                        val text = decode(samples)
+                        Log.i(TAG, "Whisper base.en decoded: '$text'")
+                        if (text.isNotEmpty()) {
+                            onTranscript(text)
                         }
                     }
                 }
@@ -182,6 +149,9 @@ class OfflineWhisperStt(
 
     fun setPaused(pause: Boolean) {
         paused = pause
+        if (pause) {
+            runCatching { vad?.clear() }
+        }
     }
 
     fun stop() {
@@ -192,9 +162,14 @@ class OfflineWhisperStt(
         runCatching { audioRecord?.stop(); audioRecord?.release() }
         audioRecord = null
         val rec = recognizer
+        val vadRef = vad
         recognizer = null
-        if (rec != null) {
-            Thread { runCatching { rec.release() } }.start()
+        vad = null
+        if (rec != null || vadRef != null) {
+            Thread {
+                runCatching { vadRef?.release() }
+                runCatching { rec?.release() }
+            }.start()
         }
     }
 
@@ -248,14 +223,8 @@ class OfflineWhisperStt(
     companion object {
         private const val TAG = "OfflineWhisperStt"
         private const val SAMPLE_RATE = 16_000
-        private const val FRAME_SAMPLES = 320 // 20 ms
-        private const val PRE_ROLL_FRAMES = 15 // 300 ms
-        private const val TRIGGER_FRAMES = 3 // 60 ms
-        private const val SILENCE_END_FRAMES = 35 // 700 ms
-        private const val MIN_UTTERANCE_SAMPLES = SAMPLE_RATE * 4 / 10 // 400 ms
-        private const val MAX_UTTERANCE_SAMPLES = SAMPLE_RATE * 10 // 10 s
-        private const val MIN_RMS_THRESHOLD = 0.008f
-        private const val MAX_RMS_THRESHOLD = 0.035f
+        private const val WINDOW_SIZE = 512 // 32 ms Silero VAD window at 16 kHz
+        private const val MIN_UTTERANCE_SAMPLES = SAMPLE_RATE * 35 / 100 // 350 ms
         private val SILENCE_HALLUCINATIONS = setOf(
             "you",
             "thank you",
