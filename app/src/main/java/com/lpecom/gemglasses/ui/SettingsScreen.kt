@@ -43,6 +43,7 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.lpecom.gemglasses.R
+import com.lpecom.gemglasses.settings.AiEngine
 
 @Composable
 fun SettingsScreen(
@@ -54,7 +55,13 @@ fun SettingsScreen(
     val googleUser by viewModel.googleUser.collectAsStateWithLifecycle()
     val authError by viewModel.authError.collectAsStateWithLifecycle()
     val consentIntent by viewModel.consentIntent.collectAsStateWithLifecycle()
+    val availableModels by viewModel.availableModels.collectAsStateWithLifecycle()
+    val laptopHealth by viewModel.laptopHealth.collectAsStateWithLifecycle()
     val scrollState = rememberScrollState()
+
+    val modelPickerLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument(),
+    ) { uri -> if (uri != null) viewModel.importLocalModel(uri) }
 
     val signInLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartActivityForResult(),
@@ -72,6 +79,93 @@ fun SettingsScreen(
         verticalArrangement = Arrangement.spacedBy(22.dp),
     ) {
         Text("Settings & Tools", style = MaterialTheme.typography.titleLarge)
+
+        Setting(title = "AI Engine Mode") {
+            FilterChip(
+                selected = prefs.aiEngine == AiEngine.GEMINI_LIVE,
+                onClick = { viewModel.setAiEngine(AiEngine.GEMINI_LIVE) },
+                label = { Text("Cloud: Gemini Live") },
+            )
+            FilterChip(
+                selected = prefs.aiEngine == AiEngine.ON_DEVICE_GEMMA,
+                onClick = { viewModel.setAiEngine(AiEngine.ON_DEVICE_GEMMA) },
+                label = { Text("Offline: Gemma + Laptop") },
+            )
+        }
+
+        if (prefs.aiEngine == AiEngine.ON_DEVICE_GEMMA) {
+            Setting(title = "Offline Gemma Model Switch") {
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(16.dp),
+                    color = Color(0xFF131826),
+                    border = BorderStroke(1.dp, Color(0xFF283145)),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        if (availableModels.isEmpty()) {
+                            Text(
+                                text = "No .task or .bin model found. Copy-paste a MediaPipe Gemma model (e.g. gemma3-1b-it-int4.task) into Downloads or import one below.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = Color(0xFFFCD34D),
+                            )
+                        } else {
+                            availableModels.forEach { model ->
+                                val selected = prefs.localModelPath == model.path ||
+                                    (prefs.localModelPath.isBlank() && availableModels.firstOrNull()?.path == model.path)
+                                FilterChip(
+                                    selected = selected,
+                                    onClick = { viewModel.setLocalModelPath(model.path) },
+                                    label = { Text("${model.name} (${model.sizeMb} MB)") },
+                                )
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            FilledTonalButton(
+                                onClick = { modelPickerLauncher.launch(arrayOf("*/*")) },
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                Text("Import Model File")
+                            }
+                            OutlinedButton(onClick = viewModel::refreshLocalModels) {
+                                Text("Scan")
+                            }
+                        }
+
+                        OutlinedTextField(
+                            value = prefs.laptopServerUrl,
+                            onValueChange = viewModel::setLaptopServerUrl,
+                            label = { Text("Laptop qwen_agent URL (Optional)") },
+                            placeholder = { Text("https://192.168.1.2:8080") },
+                            modifier = Modifier.fillMaxWidth(),
+                            singleLine = true,
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            OutlinedButton(onClick = viewModel::testLaptopConnection) {
+                                Text("Test Laptop")
+                            }
+                            laptopHealth?.let { ok ->
+                                Text(
+                                    text = if (ok) "Connected" else "Unreachable",
+                                    color = if (ok) Color(0xFF81C995) else Color(0xFFFCA5A5),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    modifier = Modifier.padding(top = 12.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
 
         Setting(title = "Gemini Live API Key") {
             Column(

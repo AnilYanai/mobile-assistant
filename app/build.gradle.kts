@@ -113,6 +113,7 @@ dependencies {
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.play.services.location)
     implementation(libs.play.services.auth)
+    implementation(libs.mediapipe.tasks.genai)
     implementation(libs.androidx.datastore.preferences)
 
     // Real Meta DAT SDK only linked when a github_token is present and the flag is on.

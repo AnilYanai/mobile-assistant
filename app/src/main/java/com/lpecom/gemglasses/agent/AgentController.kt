@@ -14,7 +14,9 @@ import com.lpecom.gemglasses.gemini.SessionKeeper
 import com.lpecom.gemglasses.gemini.ToolRegistry
 import com.lpecom.gemglasses.glasses.GlassesCameraSource
 import com.lpecom.gemglasses.glasses.GlassesManager
+import com.lpecom.gemglasses.local.LocalGemmaSession
 import com.lpecom.gemglasses.service.AgentForegroundService
+import com.lpecom.gemglasses.settings.AiEngine
 import com.lpecom.gemglasses.settings.SettingsRepository
 import com.lpecom.gemglasses.shelf.AssistantOverlayManager
 import com.lpecom.gemglasses.shelf.PickFilesActivity
@@ -60,6 +62,7 @@ class AgentController @Inject constructor(
     private val settings: SettingsRepository,
     private val visionBridge: VisionBridge,
     private val assistantOverlay: AssistantOverlayManager,
+    private val localGemma: LocalGemmaSession,
 ) : VisionController {
 
     private val scope = CoroutineScope(SupervisorJob())
@@ -72,7 +75,7 @@ class AgentController @Inject constructor(
     val speakerOn: StateFlow<Boolean> = router.speakerOn
     val isScreenSharing: StateFlow<Boolean> = ScreenCaptureService.isSharing
 
-    val running: Boolean get() = eventJob?.isActive == true
+    val running: Boolean get() = _status.value != AgentStatus.IDLE
 
     init {
         assistantOverlay.onStopClick = { stop() }
@@ -105,29 +108,44 @@ class AgentController @Inject constructor(
     fun start() {
         if (running) return
         _status.value = AgentStatus.CONNECTING
-        assistantOverlay.show("Connecting…", "Opening Gemini Live voice channel")
+        assistantOverlay.show("Connecting…", "Starting assistant")
         syncOverlayControls()
         visionBridge.delegate = this
-        router.routeToGlasses()
-        speaker.open()
 
-        eventJob = scope.launch { collectEvents() }
-        micJob = scope.launch { pumpMic() }
         scope.launch {
             ScreenCaptureService.isSharing.collect { syncOverlayControls() }
         }
 
         scope.launch {
             val prefs = settings.snapshot()
-            sessionKeeper.start(
-                scope,
-                SessionConfig(
-                    systemInstruction = prefs.systemInstruction,
-                    voiceName = prefs.voiceName,
-                    languageCode = prefs.languageCode,
-                    disabledTools = prefs.disabledTools,
-                ),
-            )
+            if (prefs.aiEngine == AiEngine.ON_DEVICE_GEMMA) {
+                localGemma.start(
+                    scope = scope,
+                    prefs = prefs,
+                    onReady = {
+                        _status.value = AgentStatus.LISTENING
+                        assistantOverlay.update("Listening", "Offline Gemma Ready")
+                    },
+                    onError = {
+                        _status.value = AgentStatus.ERROR
+                        assistantOverlay.hide()
+                    },
+                )
+            } else {
+                router.routeToGlasses()
+                speaker.open()
+                eventJob = scope.launch { collectEvents() }
+                micJob = scope.launch { pumpMic() }
+                sessionKeeper.start(
+                    scope,
+                    SessionConfig(
+                        systemInstruction = prefs.systemInstruction,
+                        voiceName = prefs.voiceName,
+                        languageCode = prefs.languageCode,
+                        disabledTools = prefs.disabledTools,
+                    ),
+                )
+            }
         }
     }
 
@@ -135,6 +153,7 @@ class AgentController @Inject constructor(
         if (ScreenCaptureService.isSharing.value) {
             ScreenCaptureService.stop(context)
         }
+        localGemma.stop()
         sessionKeeper.stop()
         scope.coroutineContext.cancelChildren()
         eventJob = null

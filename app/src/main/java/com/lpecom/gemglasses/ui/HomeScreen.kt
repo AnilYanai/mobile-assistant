@@ -53,6 +53,7 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.lpecom.gemglasses.R
 import com.lpecom.gemglasses.agent.AgentStatus
+import com.lpecom.gemglasses.settings.AiEngine
 
 private val GEMINI_BRUSH = Brush.linearGradient(
     colors = listOf(
@@ -111,17 +112,35 @@ fun HomeScreen(
         ) {
             GeminiOrb(status = status)
             StatusBadge(status = status)
-            FilterChip(
-                selected = isGirlVoice,
-                onClick = viewModel::toggleVoiceGender,
-                enabled = !running,
-                label = {
-                    Text(
-                        text = if (isGirlVoice) "Voice: ${prefs.voiceName} (Girl)" else "Voice: ${prefs.voiceName} (Boy)",
-                        style = MaterialTheme.typography.labelMedium,
-                    )
-                },
-            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                val isOffline = prefs.aiEngine == AiEngine.ON_DEVICE_GEMMA
+                FilterChip(
+                    selected = isOffline,
+                    onClick = {
+                        viewModel.setAiEngine(
+                            if (isOffline) AiEngine.GEMINI_LIVE else AiEngine.ON_DEVICE_GEMMA,
+                        )
+                    },
+                    enabled = !running,
+                    label = {
+                        Text(
+                            text = if (isOffline) "Offline: Gemma" else "Cloud: Gemini Live",
+                            style = MaterialTheme.typography.labelMedium,
+                        )
+                    },
+                )
+                FilterChip(
+                    selected = isGirlVoice,
+                    onClick = viewModel::toggleVoiceGender,
+                    enabled = !running,
+                    label = {
+                        Text(
+                            text = if (isGirlVoice) "${prefs.voiceName} (Girl)" else "${prefs.voiceName} (Boy)",
+                            style = MaterialTheme.typography.labelMedium,
+                        )
+                    },
+                )
+            }
         }
 
         Column(

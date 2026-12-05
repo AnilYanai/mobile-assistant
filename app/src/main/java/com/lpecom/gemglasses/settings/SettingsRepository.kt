@@ -12,12 +12,18 @@ import kotlinx.coroutines.flow.map
 import javax.inject.Inject
 import javax.inject.Singleton
 
+/** Voice/LLM execution backend. */
+enum class AiEngine { GEMINI_LIVE, ON_DEVICE_GEMMA }
+
 /** User-tunable session preferences. */
 data class AgentPreferences(
     val languageCode: String,
     val voiceName: String,
     val apiKey: String,
     val disabledTools: Set<String> = emptySet(),
+    val aiEngine: AiEngine = AiEngine.GEMINI_LIVE,
+    val localModelPath: String = "",
+    val laptopServerUrl: String = "",
 ) {
     /** Built here so the persona text stays in one place. */
     val systemInstruction: String
@@ -62,13 +68,23 @@ class SettingsRepository @Inject constructor(
     private val voiceKey = stringPreferencesKey("voice_name")
     private val apiKeyKey = stringPreferencesKey("gemini_api_key")
     private val disabledToolsKey = stringSetPreferencesKey("disabled_tools")
+    private val engineKey = stringPreferencesKey("ai_engine")
+    private val localModelPathKey = stringPreferencesKey("local_model_path")
+    private val laptopUrlKey = stringPreferencesKey("laptop_server_url")
 
     val preferences: Flow<AgentPreferences> = context.dataStore.data.map { prefs ->
+        val engine = runCatching {
+            AiEngine.valueOf(prefs[engineKey] ?: AiEngine.GEMINI_LIVE.name)
+        }.getOrDefault(AiEngine.GEMINI_LIVE)
+
         AgentPreferences(
             languageCode = prefs[langKey] ?: AgentPreferences.DEFAULT.languageCode,
             voiceName = prefs[voiceKey] ?: AgentPreferences.DEFAULT.voiceName,
             apiKey = prefs[apiKeyKey] ?: AgentPreferences.DEFAULT.apiKey,
             disabledTools = prefs[disabledToolsKey] ?: emptySet(),
+            aiEngine = engine,
+            localModelPath = prefs[localModelPathKey] ?: "",
+            laptopServerUrl = prefs[laptopUrlKey] ?: "",
         )
     }
 
@@ -92,5 +108,17 @@ class SettingsRepository @Inject constructor(
             if (enabled) current.remove(toolName) else current.add(toolName)
             prefs[disabledToolsKey] = current
         }
+    }
+
+    suspend fun setAiEngine(engine: AiEngine) {
+        context.dataStore.edit { it[engineKey] = engine.name }
+    }
+
+    suspend fun setLocalModelPath(path: String) {
+        context.dataStore.edit { it[localModelPathKey] = path }
+    }
+
+    suspend fun setLaptopServerUrl(url: String) {
+        context.dataStore.edit { it[laptopUrlKey] = url }
     }
 }

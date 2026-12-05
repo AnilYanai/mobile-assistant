@@ -12,8 +12,12 @@ import com.lpecom.gemglasses.auth.GoogleUser
 import com.lpecom.gemglasses.glasses.GlassesDevice
 import com.lpecom.gemglasses.glasses.GlassesManager
 import com.lpecom.gemglasses.glasses.RegistrationState
+import com.lpecom.gemglasses.local.LaptopAgentClient
+import com.lpecom.gemglasses.local.LocalModelCatalog
+import com.lpecom.gemglasses.local.LocalModelFile
 import com.lpecom.gemglasses.service.AgentForegroundService
 import com.lpecom.gemglasses.settings.AgentPreferences
+import com.lpecom.gemglasses.settings.AiEngine
 import com.lpecom.gemglasses.settings.SettingsRepository
 import com.lpecom.gemglasses.shelf.ShelfOverlayManager
 import com.lpecom.gemglasses.state.ChatThread
@@ -21,6 +25,7 @@ import com.lpecom.gemglasses.state.CitedPlace
 import com.lpecom.gemglasses.state.ConversationStore
 import com.lpecom.gemglasses.state.TranscriptEntry
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.stateIn
@@ -41,7 +46,19 @@ class AgentViewModel @Inject constructor(
     private val settings: SettingsRepository,
     private val shelfOverlay: ShelfOverlayManager,
     private val auth: GoogleAuthManager,
+    private val modelCatalog: LocalModelCatalog,
+    private val laptopClient: LaptopAgentClient,
 ) : AndroidViewModel(application) {
+
+    private val _availableModels = MutableStateFlow<List<LocalModelFile>>(emptyList())
+    val availableModels: StateFlow<List<LocalModelFile>> = _availableModels
+
+    private val _laptopHealth = MutableStateFlow<Boolean?>(null)
+    val laptopHealth: StateFlow<Boolean?> = _laptopHealth
+
+    init {
+        refreshLocalModels()
+    }
 
     val status: StateFlow<AgentStatus> = controller.status
     val speakerOn: StateFlow<Boolean> = controller.speakerOn
@@ -99,6 +116,27 @@ class AgentViewModel @Inject constructor(
     fun setApiKey(key: String) = viewModelScope.launch { settings.setApiKey(key) }
     fun setExtensionEnabled(toolName: String, enabled: Boolean) = viewModelScope.launch {
         settings.setToolEnabled(toolName, enabled)
+    }
+
+    fun setAiEngine(engine: AiEngine) = viewModelScope.launch { settings.setAiEngine(engine) }
+    fun setLocalModelPath(path: String) = viewModelScope.launch { settings.setLocalModelPath(path) }
+    fun setLaptopServerUrl(url: String) = viewModelScope.launch {
+        _laptopHealth.value = null
+        settings.setLaptopServerUrl(url)
+    }
+
+    fun refreshLocalModels() = viewModelScope.launch {
+        _availableModels.value = modelCatalog.scanAvailableModels()
+    }
+
+    fun importLocalModel(uri: Uri) = viewModelScope.launch {
+        val imported = modelCatalog.importFromUri(uri) ?: return@launch
+        settings.setLocalModelPath(imported.path)
+        _availableModels.value = modelCatalog.scanAvailableModels()
+    }
+
+    fun testLaptopConnection() = viewModelScope.launch {
+        _laptopHealth.value = laptopClient.checkHealth(settings.snapshot().laptopServerUrl)
     }
 
     fun googleSignInIntent(): Intent = auth.signInIntent()
