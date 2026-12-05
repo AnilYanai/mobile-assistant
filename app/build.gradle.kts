@@ -82,6 +82,9 @@ android {
     packaging {
         resources.excludes += "/META-INF/{AL2.0,LGPL2.1}"
     }
+    androidResources {
+        noCompress += listOf("onnx", "txt")
+    }
     testOptions {
         unitTests.isReturnDefaultValues = true
     }
@@ -113,6 +116,7 @@ dependencies {
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.play.services.location)
     implementation(libs.play.services.auth)
+    implementation(files("libs/sherpa-onnx-2.0.3.aar"))
     implementation(libs.mediapipe.tasks.genai)
     implementation(libs.androidx.datastore.preferences)
 

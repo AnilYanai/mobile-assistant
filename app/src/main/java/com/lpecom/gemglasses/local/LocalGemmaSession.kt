@@ -1,13 +1,8 @@
 package com.lpecom.gemglasses.local
 
 import android.content.Context
-import android.content.Intent
-import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
-import android.speech.RecognitionListener
-import android.speech.RecognizerIntent
-import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import android.util.Log
@@ -48,7 +43,7 @@ class LocalGemmaSession @Inject constructor(
     private val mainHandler = Handler(Looper.getMainLooper())
 
     private var llm: LlmInference? = null
-    private var speechRecognizer: SpeechRecognizer? = null
+    private var whisperStt: OfflineWhisperStt? = null
     private var tts: TextToSpeech? = null
     private var sessionScope: CoroutineScope? = null
     private var activePrefs: AgentPreferences = AgentPreferences.DEFAULT
@@ -95,11 +90,32 @@ class LocalGemmaSession @Inject constructor(
                     .build()
                 llm = LlmInference.createFromOptions(context, options)
                 Log.i(TAG, "Offline Gemma loaded: $resolvedPath")
+
+                val stt = OfflineWhisperStt(context)
+                stt.init()
+                whisperStt = stt
+
+                if (!active) {
+                    stt.stop()
+                    return@launch
+                }
+
                 withContext(Dispatchers.Main) {
                     if (!active) return@withContext
                     onReadyCallback?.invoke()
-                    startListening()
                 }
+                conversation.note("Offline Whisper + Gemma ready. Speak naturally.")
+                stt.start(
+                    scope = scope,
+                    onTranscript = { spoken ->
+                        if (active) handleUserUtterance(spoken)
+                    },
+                    onError = { msg ->
+                        conversation.note(msg)
+                        mainHandler.post { onErrorCallback?.invoke(msg) }
+                        stop()
+                    },
+                )
             } catch (e: Exception) {
                 Log.e(TAG, "Failed to load MediaPipe model", e)
                 val msg = "Model load failed: ${e.message ?: "unsupported format"}"
@@ -112,11 +128,12 @@ class LocalGemmaSession @Inject constructor(
 
     fun stop() {
         active = false
+        isSpeaking = false
         currentTurnJob?.cancel()
         currentTurnJob = null
+        whisperStt?.stop()
+        whisperStt = null
         mainHandler.post {
-            runCatching { speechRecognizer?.cancel(); speechRecognizer?.destroy() }
-            speechRecognizer = null
             runCatching { tts?.stop(); tts?.shutdown() }
             tts = null
         }
@@ -144,17 +161,18 @@ class LocalGemmaSession @Inject constructor(
                     tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                         override fun onStart(utteranceId: String?) {
                             isSpeaking = true
+                            whisperStt?.setPaused(true)
                         }
 
                         override fun onDone(utteranceId: String?) {
                             isSpeaking = false
-                            if (active) mainHandler.post { startListening() }
+                            whisperStt?.setPaused(false)
                         }
 
                         @Deprecated("Deprecated in Java")
                         override fun onError(utteranceId: String?) {
                             isSpeaking = false
-                            if (active) mainHandler.post { startListening() }
+                            whisperStt?.setPaused(false)
                         }
                     })
                 }
@@ -162,54 +180,8 @@ class LocalGemmaSession @Inject constructor(
         }
     }
 
-    private fun startListening() {
-        if (!active || isSpeaking) return
-        if (!SpeechRecognizer.isRecognitionAvailable(context)) {
-            onErrorCallback?.invoke("Speech recognition unavailable on this device.")
-            return
-        }
-
-        if (speechRecognizer == null) {
-            speechRecognizer = SpeechRecognizer.createSpeechRecognizer(context).apply {
-                setRecognitionListener(object : RecognitionListener {
-                    override fun onReadyForSpeech(params: Bundle?) = Unit
-                    override fun onBeginningOfSpeech() = Unit
-                    override fun onRmsChanged(rmsdB: Float) = Unit
-                    override fun onBufferReceived(buffer: ByteArray?) = Unit
-                    override fun onEndOfSpeech() = Unit
-
-                    override fun onError(error: Int) {
-                        if (!active || isSpeaking) return
-                        mainHandler.postDelayed({ startListening() }, 350L)
-                    }
-
-                    override fun onResults(results: Bundle?) {
-                        val spoken = results
-                            ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                            ?.firstOrNull()
-                            ?.trim()
-                        if (!spoken.isNullOrEmpty() && active) {
-                            handleUserUtterance(spoken)
-                        } else if (active && !isSpeaking) {
-                            mainHandler.postDelayed({ startListening() }, 250L)
-                        }
-                    }
-
-                    override fun onPartialResults(partialResults: Bundle?) = Unit
-                    override fun onEvent(eventType: Int, params: Bundle?) = Unit
-                })
-            }
-        }
-
-        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE, activePrefs.languageCode)
-            putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
-        }
-        runCatching { speechRecognizer?.startListening(intent) }
-    }
-
     private fun handleUserUtterance(userText: String) {
+        whisperStt?.setPaused(true)
         conversation.appendTranscript(userText, TranscriptEntry.Speaker.USER)
         currentTurnJob?.cancel()
         currentTurnJob = sessionScope?.launch(Dispatchers.IO) {
@@ -329,12 +301,13 @@ class LocalGemmaSession @Inject constructor(
     private fun speakReply(text: String) {
         val engine = tts
         if (engine == null) {
-            if (active) mainHandler.post { startListening() }
+            isSpeaking = false
+            whisperStt?.setPaused(false)
             return
         }
         isSpeaking = true
+        whisperStt?.setPaused(true)
         mainHandler.post {
-            runCatching { speechRecognizer?.cancel() }
             engine.speak(text, TextToSpeech.QUEUE_FLUSH, null, UUID.randomUUID().toString())
         }
     }

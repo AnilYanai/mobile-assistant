@@ -27,5 +27,9 @@ node_modules/
 # Keep the Gradle wrapper jar tracked (do not ignore it)
 !gradle/wrapper/gradle-wrapper.jar
 
+# Large prebuilt offline ASR binaries (downloaded locally; ignored to keep Git repo light for GitHub)
+app/libs/*.aar
+app/src/main/assets/whisper/*.onnx
+
 # OMC operational state (not part of the project)
 .omc/
