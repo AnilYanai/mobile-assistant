@@ -7,9 +7,11 @@ import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.provider.OpenableColumns
 import android.provider.Settings
 import android.text.TextUtils
 import android.util.Log
@@ -100,6 +102,30 @@ class ShelfOverlayManager @Inject constructor(
         generateSamplePdf(destination)
         destination
     }
+
+    /** Copies files chosen from Android's Google Drive / File Picker (`ACTION_OPEN_DOCUMENT`) onto the Shelf. */
+    suspend fun mountContentUris(uris: List<Uri>) = withContext(Dispatchers.IO) {
+        val resolved = uris.mapNotNull { uri ->
+            runCatching {
+                val rawName = resolveDisplayName(uri) ?: "Picked_File_${System.currentTimeMillis()}"
+                val safeName = rawName.replace(Regex("[/\\\\\\r\\n]+"), "_")
+                val dest = File(context.cacheDir, safeName)
+                context.contentResolver.openInputStream(uri)?.use { input ->
+                    FileOutputStream(dest).use { output -> input.copyTo(output) }
+                } ?: return@runCatching null
+                dest.takeIf { it.exists() && it.length() > 0L }
+            }.getOrNull()
+        }
+        if (resolved.isNotEmpty()) {
+            showFiles(resolved, append = true)
+        }
+    }
+
+    private fun resolveDisplayName(uri: Uri): String? = runCatching {
+        context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+            if (c.moveToFirst()) c.getString(0) else null
+        }
+    }.getOrNull()
 
     fun showPill(file: File) = showFiles(listOf(file), append = true)
 

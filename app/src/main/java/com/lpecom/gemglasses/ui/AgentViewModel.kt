@@ -2,6 +2,7 @@ package com.lpecom.gemglasses.ui
 
 import android.app.Application
 import android.content.Intent
+import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.lpecom.gemglasses.agent.AgentController
@@ -114,6 +115,11 @@ class AgentViewModel @Inject constructor(
             val f2 = shelfOverlay.prepareFile("Resume_Sample.pdf", null)
             shelfOverlay.showFiles(listOf(f1, f2), append = false)
         }
+    }
+
+    fun mountPickedUris(uris: List<Uri>) {
+        if (uris.isEmpty()) return
+        viewModelScope.launch { shelfOverlay.mountContentUris(uris) }
     }
 
     private fun <T> kotlinx.coroutines.flow.Flow<T>.stateInDefault(initial: T): StateFlow<T> =

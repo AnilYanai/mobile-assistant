@@ -37,7 +37,7 @@ class GoogleAuthManager @Inject constructor(
 ) {
     private val gso: GoogleSignInOptions = GoogleSignInOptions.Builder(GoogleSignInOptions.DEFAULT_SIGN_IN)
         .requestEmail()
-        .requestScopes(Scope(SCOPE_GEMINI), Scope(SCOPE_DRIVE))
+        .requestScopes(Scope(SCOPE_DRIVE))
         .build()
 
     private val client: GoogleSignInClient = GoogleSignIn.getClient(context, gso)

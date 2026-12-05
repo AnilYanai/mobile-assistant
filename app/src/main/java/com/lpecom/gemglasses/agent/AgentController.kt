@@ -17,6 +17,7 @@ import com.lpecom.gemglasses.glasses.GlassesManager
 import com.lpecom.gemglasses.service.AgentForegroundService
 import com.lpecom.gemglasses.settings.SettingsRepository
 import com.lpecom.gemglasses.shelf.AssistantOverlayManager
+import com.lpecom.gemglasses.shelf.PickFilesActivity
 import com.lpecom.gemglasses.shelf.ScreenCaptureService
 import com.lpecom.gemglasses.shelf.ScreenSharePermissionActivity
 import com.lpecom.gemglasses.state.ConversationStore
@@ -77,6 +78,7 @@ class AgentController @Inject constructor(
         assistantOverlay.onStopClick = { stop() }
         assistantOverlay.onToggleSpeaker = { toggleSpeaker() }
         assistantOverlay.onToggleScreenShare = { toggleScreenShare() }
+        assistantOverlay.onPickFiles = { PickFilesActivity.launch(context) }
     }
 
     fun toggleSpeaker() {

@@ -19,25 +19,18 @@ class TokenProvider @Inject constructor(
     private val client: OkHttpClient,
     private val json: Json,
     private val settings: SettingsRepository,
-    private val auth: GoogleAuthManager,
 ) {
     @Serializable
     private data class TokenResponse(val token: String, val expiresAt: String? = null)
 
     /**
-     * Resolves authentication credentials in priority order:
-     * 1. Signed-in user's Google OAuth token (`ya29...`).
-     * 2. User-provided Gemini API key in Settings.
-     * 3. Local BuildConfig key (when configured).
-     * 4. Ephemeral token endpoint on backend worker.
+     * Resolves Gemini Live API key or ephemeral token:
+     * 1. User-provided Gemini API key in Settings.
+     * 2. Local BuildConfig key (when configured).
+     * 3. Ephemeral token endpoint on backend worker.
      */
     suspend fun fetchEphemeralToken(): String = withContext(Dispatchers.IO) {
-        // 1. Prefer signed-in user's Google OAuth 2.0 access token
-        auth.fetchGeminiAccessToken()?.takeIf { it.isNotBlank() }?.let { oauthToken ->
-            return@withContext oauthToken
-        }
-
-        // 2. Check if user configured an API key in Settings
+        // 1. Check if user configured an API key in Settings
         val userKey = settings.snapshot().apiKey.trim()
         if (userKey.isNotEmpty()) {
             return@withContext userKey

@@ -59,6 +59,7 @@ class AssistantOverlayManager @Inject constructor(
     var onStopClick: (() -> Unit)? = null
     var onToggleSpeaker: (() -> Unit)? = null
     var onToggleScreenShare: (() -> Unit)? = null
+    var onPickFiles: (() -> Unit)? = null
 
     fun show(status: String = "Connecting…", subtitle: String = "") {
         mainHandler.post {
@@ -208,6 +209,14 @@ class AssistantOverlayManager @Inject constructor(
                 bgHex = "#D9151B29",
                 tintHex = "#FFFFFF",
             ) { onToggleScreenShare?.invoke() }.also { addView(it) }
+
+            addView(
+                buildVectorButton(
+                    resId = R.drawable.ic_folder,
+                    bgHex = "#D9151B29",
+                    tintHex = "#8AB4F8",
+                ) { onPickFiles?.invoke() },
+            )
 
             addView(
                 buildVectorButton(

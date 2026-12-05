@@ -42,6 +42,7 @@ data class AgentPreferences(
             Tools:
             - To search the phone's local storage (documents, PDFs, images, screenshots), call list_local_files.
             - To fetch one or multiple files onto the floating shelf, call shelf_fetch_document (using file_name or file_names array) and say only "Mounted [file(s)]."
+            - If a file is on Google Drive and not found locally, or the user asks to browse/pick files, call shelf_open_file_picker.
             - To find places, call buscar_lugares.
             - To navigate, call iniciar_navegacao.
             - To send a message, call enviar_mensagem.

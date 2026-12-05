@@ -42,4 +42,8 @@ abstract class ToolsModule {
     @Binds
     @IntoSet
     abstract fun localFilesTool(tool: com.lpecom.gemglasses.tools.LocalFilesTool): AgentTool
+
+    @Binds
+    @IntoSet
+    abstract fun shelfPickerTool(tool: com.lpecom.gemglasses.tools.ShelfPickerTool): AgentTool
 }
