@@ -235,12 +235,14 @@ class OfflineWhisperStt(
     }
 
     private fun cleanWhisperText(raw: String): String {
-        if (raw.isBlank()) return ""
-        val lower = raw.lowercase()
-        if (lower.startsWith("[") && lower.endsWith("]")) return ""
-        if (lower.startsWith("(") && lower.endsWith(")")) return ""
-        if (lower == "you" || lower == "thank you." || lower == "thanks.") return ""
-        return raw
+        val stripped = raw
+            .replace(Regex("\\[[^\\]]*\\]|\\([^)]*\\)|\\[[^\\]]*$"), " ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+        if (stripped.length < 2) return ""
+        val normalized = stripped.lowercase().trimEnd('.', ',', '!', '?')
+        if (normalized in SILENCE_HALLUCINATIONS) return ""
+        return stripped
     }
 
     companion object {
@@ -248,11 +250,23 @@ class OfflineWhisperStt(
         private const val SAMPLE_RATE = 16_000
         private const val FRAME_SAMPLES = 320 // 20 ms
         private const val PRE_ROLL_FRAMES = 15 // 300 ms
-        private const val TRIGGER_FRAMES = 2 // 40 ms
+        private const val TRIGGER_FRAMES = 3 // 60 ms
         private const val SILENCE_END_FRAMES = 35 // 700 ms
         private const val MIN_UTTERANCE_SAMPLES = SAMPLE_RATE * 4 / 10 // 400 ms
-        private const val MAX_UTTERANCE_SAMPLES = SAMPLE_RATE * 12 // 12 s
-        private const val MIN_RMS_THRESHOLD = 0.0045f
-        private const val MAX_RMS_THRESHOLD = 0.025f
+        private const val MAX_UTTERANCE_SAMPLES = SAMPLE_RATE * 10 // 10 s
+        private const val MIN_RMS_THRESHOLD = 0.008f
+        private const val MAX_RMS_THRESHOLD = 0.035f
+        private val SILENCE_HALLUCINATIONS = setOf(
+            "you",
+            "thank you",
+            "thank you, thank you",
+            "thanks",
+            "thanks for watching",
+            "bye",
+            "bye-bye",
+            "okay",
+            "hmm",
+            "uh",
+        )
     }
 }

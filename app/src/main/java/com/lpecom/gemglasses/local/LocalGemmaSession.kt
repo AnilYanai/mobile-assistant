@@ -166,13 +166,17 @@ class LocalGemmaSession @Inject constructor(
 
                         override fun onDone(utteranceId: String?) {
                             isSpeaking = false
-                            whisperStt?.setPaused(false)
+                            mainHandler.postDelayed({
+                                if (active && !isSpeaking) whisperStt?.setPaused(false)
+                            }, 350L)
                         }
 
                         @Deprecated("Deprecated in Java")
                         override fun onError(utteranceId: String?) {
                             isSpeaking = false
-                            whisperStt?.setPaused(false)
+                            mainHandler.postDelayed({
+                                if (active && !isSpeaking) whisperStt?.setPaused(false)
+                            }, 350L)
                         }
                     })
                 }
@@ -194,31 +198,26 @@ class LocalGemmaSession @Inject constructor(
 
     private suspend fun runAgentTurn(userText: String): String {
         val model = llm ?: return "Offline model is not loaded."
-        val history = conversation.entries.value
+        val recent = conversation.entries.value
             .filter { it.speaker != TranscriptEntry.Speaker.SYSTEM }
             .takeLast(4)
-            .joinToString("\n") { entry ->
-                val who = if (entry.speaker == TranscriptEntry.Speaker.USER) "User" else "Assistant"
-                "$who: ${entry.text}"
-            }
 
         val prompt = buildString {
-            appendLine("You are Shelf Copilot, a concise offline voice assistant.")
-            appendLine("Reply in 1 short sentence (max 15 words).")
-            appendLine("If an action is needed, output ONLY ONE tag:")
-            appendLine("[SHELF: filename] -> mount a PDF/image/doc on floating shelf")
-            appendLine("[FILES: query] -> search local files on phone")
-            appendLine("[PICKER] -> open Google Drive / phone file picker")
-            appendLine("[NAV: destination] -> start GPS navigation")
-            appendLine("[MAPS: query] -> search nearby places")
-            appendLine("[LAPTOP: task] -> send coding, web search, or deep reasoning task to laptop server")
+            append("<start_of_turn>user\n")
+            appendLine("System: You are Shelf Copilot, a concise voice assistant. Answer naturally in 1 short sentence (max 15 words). Do NOT prefix your reply with 'Assistant:' or 'Model:'.")
+            appendLine("Only if the user explicitly asks to open/find a file, navigate, or run a complex laptop task, output ONLY ONE tag instead of prose:")
+            appendLine("[SHELF: <exact file name>] | [FILES: <search words>] | [PICKER] | [NAV: <place>] | [MAPS: <place>] | [LAPTOP: <task>]")
             appendLine()
-            appendLine(history)
-            appendLine("Assistant:")
+            for (entry in recent.dropLast(1)) {
+                val role = if (entry.speaker == TranscriptEntry.Speaker.USER) "user" else "model"
+                append("<start_of_turn>$role\n${entry.text}<end_of_turn>\n")
+            }
+            append("<start_of_turn>user\n$userText<end_of_turn>\n")
+            append("<start_of_turn>model\n")
         }
 
         val raw = runCatching { model.generateResponse(prompt)?.trim().orEmpty() }
-            .getOrElse { "Error generating response." }
+            .getOrElse { "Sorry, I had trouble answering that." }
 
         return dispatchTagsIfPresent(raw)
     }
@@ -228,7 +227,7 @@ class LocalGemmaSession @Inject constructor(
 
         TAG_SHELF.find(raw)?.let { m ->
             val fileName = m.groupValues[1].trim()
-            if ("shelf_fetch_document" !in disabled && fileName.isNotEmpty()) {
+            if ("shelf_fetch_document" !in disabled && fileName.isNotEmpty() && !isPlaceholderArg(fileName)) {
                 toolRegistry.dispatch(
                     FunctionCall(
                         name = "shelf_fetch_document",
@@ -294,8 +293,17 @@ class LocalGemmaSession @Inject constructor(
             }
         }
 
-        return raw.replace(Regex("\\[[A-Z]+:.*?\\]|\\[PICKER\\]"), "").trim()
-            .ifEmpty { "Done." }
+        return raw
+            .replace(Regex("\\[[A-Z]+:.*?\\]|\\[PICKER\\]"), "")
+            .replace(Regex("^(?:Assistant|Model|Gemini)\\s*:\\s*", RegexOption.IGNORE_CASE), "")
+            .replace(Regex("^(?:Assistant|Model|Gemini)\\s*:\\s*", RegexOption.IGNORE_CASE), "")
+            .trim()
+            .ifEmpty { "I'm listening." }
+    }
+
+    private fun isPlaceholderArg(arg: String): Boolean {
+        val lower = arg.lowercase().trim('<', '>')
+        return lower in setOf("filename", "exact file name", "query", "search words", "destination", "place", "task")
     }
 
     private fun speakReply(text: String) {
