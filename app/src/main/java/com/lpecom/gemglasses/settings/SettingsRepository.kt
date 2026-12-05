@@ -3,6 +3,7 @@ package com.lpecom.gemglasses.settings
 import android.content.Context
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.Flow
@@ -16,6 +17,7 @@ data class AgentPreferences(
     val languageCode: String,
     val voiceName: String,
     val apiKey: String,
+    val disabledTools: Set<String> = emptySet(),
 ) {
     /** Built here so the persona text stays in one place. */
     val systemInstruction: String
@@ -59,12 +61,14 @@ class SettingsRepository @Inject constructor(
     private val langKey = stringPreferencesKey("language_code")
     private val voiceKey = stringPreferencesKey("voice_name")
     private val apiKeyKey = stringPreferencesKey("gemini_api_key")
+    private val disabledToolsKey = stringSetPreferencesKey("disabled_tools")
 
     val preferences: Flow<AgentPreferences> = context.dataStore.data.map { prefs ->
         AgentPreferences(
             languageCode = prefs[langKey] ?: AgentPreferences.DEFAULT.languageCode,
             voiceName = prefs[voiceKey] ?: AgentPreferences.DEFAULT.voiceName,
             apiKey = prefs[apiKeyKey] ?: AgentPreferences.DEFAULT.apiKey,
+            disabledTools = prefs[disabledToolsKey] ?: emptySet(),
         )
     }
 
@@ -80,5 +84,13 @@ class SettingsRepository @Inject constructor(
 
     suspend fun setApiKey(apiKey: String) {
         context.dataStore.edit { it[apiKeyKey] = apiKey }
+    }
+
+    suspend fun setToolEnabled(toolName: String, enabled: Boolean) {
+        context.dataStore.edit { prefs ->
+            val current = prefs[disabledToolsKey]?.toMutableSet() ?: mutableSetOf()
+            if (enabled) current.remove(toolName) else current.add(toolName)
+            prefs[disabledToolsKey] = current
+        }
     }
 }

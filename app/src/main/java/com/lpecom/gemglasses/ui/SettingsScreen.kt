@@ -56,10 +56,6 @@ fun SettingsScreen(
     val consentIntent by viewModel.consentIntent.collectAsStateWithLifecycle()
     val scrollState = rememberScrollState()
 
-    val filePickerLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.OpenMultipleDocuments(),
-    ) { uris -> viewModel.mountPickedUris(uris) }
-
     val signInLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartActivityForResult(),
     ) { result -> viewModel.onGoogleSignInResult(result.data) }
@@ -134,32 +130,6 @@ fun SettingsScreen(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-            }
-        }
-
-        Setting(title = "Files & Google Drive Shelf") {
-            Column(
-                modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                Button(
-                    onClick = { filePickerLauncher.launch(arrayOf("*/*")) },
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Icon(
-                        painter = painterResource(R.drawable.ic_folder),
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp),
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    Text("Pick Files from Drive / Phone")
-                }
-                FilledTonalButton(
-                    onClick = viewModel::testShelf,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Text("Test Floating Draggable Shelf")
-                }
             }
         }
 

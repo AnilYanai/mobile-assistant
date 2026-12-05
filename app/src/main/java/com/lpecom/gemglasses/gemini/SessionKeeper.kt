@@ -20,6 +20,7 @@ data class SessionConfig(
     val systemInstruction: String,
     val voiceName: String,
     val languageCode: String,
+    val disabledTools: Set<String> = emptySet(),
 )
 
 /**
@@ -77,7 +78,7 @@ class SessionKeeper @Inject constructor(
                     systemInstruction = config.systemInstruction,
                     voiceName = config.voiceName,
                     languageCode = config.languageCode,
-                    liveTools = toolRegistry.asLiveTools(),
+                    liveTools = toolRegistry.asLiveTools(config.disabledTools),
                     resumeHandle = resumeHandle,
                 ).also { it.resumeCallback = { handle -> resumeHandle = handle } }
             } catch (e: Exception) {

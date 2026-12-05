@@ -97,6 +97,9 @@ class AgentViewModel @Inject constructor(
     fun setLanguage(code: String) = viewModelScope.launch { settings.setLanguage(code) }
     fun setVoice(voice: String) = viewModelScope.launch { settings.setVoice(voice) }
     fun setApiKey(key: String) = viewModelScope.launch { settings.setApiKey(key) }
+    fun setExtensionEnabled(toolName: String, enabled: Boolean) = viewModelScope.launch {
+        settings.setToolEnabled(toolName, enabled)
+    }
 
     fun googleSignInIntent(): Intent = auth.signInIntent()
     fun onGoogleSignInResult(data: Intent?) = auth.handleSignInResult(data)

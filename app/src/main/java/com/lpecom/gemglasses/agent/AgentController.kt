@@ -125,6 +125,7 @@ class AgentController @Inject constructor(
                     systemInstruction = prefs.systemInstruction,
                     voiceName = prefs.voiceName,
                     languageCode = prefs.languageCode,
+                    disabledTools = prefs.disabledTools,
                 ),
             )
         }

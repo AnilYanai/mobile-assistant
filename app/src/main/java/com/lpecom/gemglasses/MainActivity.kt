@@ -21,12 +21,16 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.res.painterResource
+import androidx.compose.foundation.layout.size
+import androidx.compose.ui.unit.dp
 import androidx.navigation.NavDestination.Companion.hierarchy
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import com.lpecom.gemglasses.ui.ExtensionsScreen
 import com.lpecom.gemglasses.ui.HomeScreen
 import com.lpecom.gemglasses.ui.SettingsScreen
 import com.lpecom.gemglasses.ui.TranscriptScreen
@@ -51,10 +55,16 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-private enum class Tab(val route: String, val label: String, val icon: ImageVector) {
-    HOME("home", "Session", Icons.Filled.Home),
-    TRANSCRIPT("transcript", "Chats", Icons.AutoMirrored.Filled.List),
-    SETTINGS("settings", "Settings", Icons.Filled.Settings),
+private enum class Tab(
+    val route: String,
+    val label: String,
+    val icon: ImageVector? = null,
+    val iconRes: Int? = null,
+) {
+    HOME("home", "Session", icon = Icons.Filled.Home),
+    TRANSCRIPT("transcript", "Chats", icon = Icons.AutoMirrored.Filled.List),
+    EXTENSIONS("extensions", "Extensions", iconRes = R.drawable.ic_extension),
+    SETTINGS("settings", "Settings", icon = Icons.Filled.Settings),
 }
 
 @Composable
@@ -77,7 +87,17 @@ private fun GemGlassesRoot() {
                                 restoreState = true
                             }
                         },
-                        icon = { Icon(tab.icon, contentDescription = tab.label) },
+                        icon = {
+                            if (tab.icon != null) {
+                                Icon(tab.icon, contentDescription = tab.label)
+                            } else if (tab.iconRes != null) {
+                                Icon(
+                                    painter = painterResource(tab.iconRes),
+                                    contentDescription = tab.label,
+                                    modifier = Modifier.size(22.dp),
+                                )
+                            }
+                        },
                         label = { Text(tab.label) },
                     )
                 }
@@ -91,6 +111,7 @@ private fun GemGlassesRoot() {
         ) {
             composable(Tab.HOME.route) { HomeScreen(Modifier.padding(padding)) }
             composable(Tab.TRANSCRIPT.route) { TranscriptScreen(Modifier.padding(padding)) }
+            composable(Tab.EXTENSIONS.route) { ExtensionsScreen(Modifier.padding(padding)) }
             composable(Tab.SETTINGS.route) { SettingsScreen(Modifier.padding(padding)) }
         }
     }

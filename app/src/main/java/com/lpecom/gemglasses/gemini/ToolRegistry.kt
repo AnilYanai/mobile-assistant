@@ -20,9 +20,11 @@ class ToolRegistry @Inject constructor(
 ) {
     private val byName: Map<String, AgentTool> = tools.associateBy { it.name }
 
-    /** The single `tools` entry sent in the Live setup message. */
-    fun asLiveTools(): List<Tool> =
-        listOf(Tool(functionDeclarations = byName.values.map { it.declaration }))
+    /** The single `tools` entry sent in the Live setup message, filtered by enabled extensions. */
+    fun asLiveTools(disabledNames: Set<String> = emptySet()): List<Tool> {
+        val enabled = byName.values.filter { it.name !in disabledNames }.map { it.declaration }
+        return if (enabled.isEmpty()) emptyList() else listOf(Tool(functionDeclarations = enabled))
+    }
 
     /** Runs one function call and packages the response for the socket. */
     suspend fun dispatch(call: FunctionCall): FunctionResponse {
@@ -31,14 +33,14 @@ class ToolRegistry @Inject constructor(
             Log.w(TAG, "Unknown tool requested: ${call.name}")
             buildJsonObject {
                 put("status", "error")
-                put("message", "Ferramenta desconhecida: ${call.name}")
+                put("message", "Unknown tool: ${call.name}")
             }
         } else {
             runCatching { tool.execute(call.args) }.getOrElse { e ->
                 Log.e(TAG, "Tool ${call.name} failed", e)
                 buildJsonObject {
                     put("status", "error")
-                    put("message", e.message ?: "Falha ao executar a ferramenta")
+                    put("message", e.message ?: "Failed to execute tool")
                 }
             }
         }
